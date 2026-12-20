@@ -352,15 +352,18 @@ uv run python -m mcp_panther.server
 
 For running as a persistent web service, use the HTTP transport. This is ideal for:
 - Long-running server deployments
-- Multiple clients connecting to the same server
 - Testing and debugging with continuous log monitoring
+
+The HTTP transport does not authenticate clients. Every caller that can reach the port acts with the full permissions of the configured `PANTHER_API_TOKEN`, so run one server instance per trust domain. See [Security Model](#security-model).
+
+The examples below publish the port on `127.0.0.1` only. `MCP_HOST=0.0.0.0` is needed inside the container so Docker can forward the port; the server logs a warning about it at startup.
 
 #### Using Docker Run (Detached)
 
 ```bash
 docker run -d \
   --name panther-mcp-server \
-  -p 8000:8000 \
+  -p 127.0.0.1:8000:8000 \
   -e PANTHER_INSTANCE_URL=https://YOUR-PANTHER-INSTANCE.domain \
   -e PANTHER_API_TOKEN=YOUR-API-TOKEN \
   -e MCP_TRANSPORT=streamable-http \
@@ -381,7 +384,7 @@ services:
     image: ghcr.io/panther-labs/mcp-panther:latest
     container_name: panther-mcp-server
     ports:
-      - "8000:8000"
+      - "127.0.0.1:8000:8000"
     environment:
       - PANTHER_INSTANCE_URL=https://YOUR-PANTHER-INSTANCE.domain
       - PANTHER_API_TOKEN=YOUR-API-TOKEN
@@ -478,6 +481,15 @@ If you see `WARNING: Invalid HTTP request received` in the logs, this usually me
 - `MCP_HOST`: Host for HTTP transport (default: 127.0.0.1)
 - `MCP_LOG_FILE`: Log file path (optional)
 - `MCP_MAX_RESULT_SIZE_CHARS`: Advertise `_meta["anthropic/maxResultSizeChars"]` on every tool, so Claude Code returns text results up to this many characters inline instead of saving them to a file (optional; Claude Code accepts up to 500,000)
+
+## Security Model
+
+The server acts as a single Panther identity: the configured `PANTHER_API_TOKEN`. It does not authenticate MCP clients or track which client made a request, and every tool call runs with the token's full permissions. The permissions listed for each tool describe what the token needs; the server does not enforce them per client.
+
+- **One server instance serves one trust domain.** Only share an instance among clients and people who should all hold the token's permissions.
+- **Clients with different privileges need separate instances**, each with a token scoped for that group.
+- **For multi-user setups with per-user permissions, use [Panther Remote MCP](https://docs.panther.com/ai/mcp/panther-remote-mcp).** Each user signs in with OAuth, grants only permissions their role holds, and is attributed individually in audit logs.
+- **Keep the HTTP transport on loopback.** Starting `streamable-http` on a non-loopback host logs a warning. This includes containers, where the server must bind `0.0.0.0`; publish the container port on `127.0.0.1` there.
 
 ## Security Best Practices
 

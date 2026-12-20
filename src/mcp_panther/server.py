@@ -1,3 +1,4 @@
+import ipaddress
 import logging
 import os
 import signal
@@ -87,6 +88,37 @@ def handle_signals():
         signal.signal(signal.SIGHUP, signal_handler)
 
 
+def is_loopback_host(host: str) -> bool:
+    """Return True if binding to ``host`` only accepts local connections."""
+    if host.lower() == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(host.strip("[]")).is_loopback
+    except ValueError:
+        # A hostname other than localhost can resolve to any interface.
+        return False
+
+
+def warn_if_http_exposed(host: str) -> None:
+    """Warn that a non-loopback HTTP bind shares one Panther identity with every caller.
+
+    The server has no client authentication, and every request runs with the
+    configured PANTHER_API_TOKEN. Inside a container the bind must be 0.0.0.0
+    for port publishing to work, and the server cannot see how the host
+    publishes the port, so the warning also fires there.
+    """
+    if is_loopback_host(host):
+        return
+    logger.warning(
+        f"Streamable HTTP is bound to non-loopback host {host}. This server does "
+        "not authenticate clients: every caller that can reach the port acts with "
+        "the full permissions of the configured PANTHER_API_TOKEN. Serve only one "
+        "trust domain per server instance. In a container, publish the port on "
+        "loopback only (for example `-p 127.0.0.1:8000:8000`). For per-user "
+        "permissions, use Panther Remote MCP."
+    )
+
+
 @click.command()
 @click.version_option(version("mcp-panther"), "--version", "-v")
 @click.option(
@@ -130,6 +162,7 @@ def main(transport: str, port: int, host: str, log_file: str | None):
         logger.info(
             f"Starting Panther MCP Server with streamable HTTP transport on {host}:{port}"
         )
+        warn_if_http_exposed(host)
 
         try:
             mcp.run(transport="streamable-http", host=host, port=port)
